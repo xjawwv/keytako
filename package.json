@@ -1,0 +1,28 @@
+{
+  "name": "keytako",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "setup": "node scripts/setup.mjs",
+    "dev": "nuxt dev",
+    "build": "nuxt build",
+    "typecheck": "nuxt typecheck",
+    "start": "node .output/server/index.mjs",
+    "test": "node --env-file=.env --test tests/license.test.mjs"
+  },
+  "dependencies": {
+    "admin-lte": "4.10.5",
+    "bootstrap": "5.3.9",
+    "bootstrap-icons": "1.13.2",
+    "nuxt": "4.7.1",
+    "pg": "8.23.1",
+    "vue": "3.5.48",
+    "vue-router": "5.7.6"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.5",
+    "@types/pg": "8.23.1",
+    "typescript": "~6.0.0",
+    "vue-tsc": "3.4.4"
+  }
+}

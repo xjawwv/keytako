@@ -1,0 +1,7 @@
+*
+!package*.json
+!nuxt.config.ts
+!tsconfig.json
+!app/
+!public/
+!server/
