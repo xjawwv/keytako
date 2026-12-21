@@ -3,7 +3,7 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import test from 'node:test'
 
-const url = `http://127.0.0.1:${process.env.KEYTAKO_PORT || 3100}/api`
+const url = new URL('/api', process.env.KEYTAKO_URL || `http://127.0.0.1:${process.env.KEYTAKO_PORT || 3100}`).href
 const sql = statement => execFileSync('docker', ['compose', 'exec', '-T', 'db', 'psql', '-U', 'keytako', '-v', 'ON_ERROR_STOP=1', '-c', statement])
 const label = `test-${randomUUID()}`
 const password = process.env.ADMIN_PASSWORD
@@ -13,13 +13,27 @@ const request = (path, body, method = 'POST') => fetch(url + path, {
 })
 const list = () => request(`/licenses?q=${label}`, undefined, 'GET')
 const validate = key => fetch(`${url}/validate`, { method: 'POST', headers: { Authorization: `Bearer ${key}` } })
+const rejection = async (key, reason) => {
+  const response = await validate(key)
+  assert.equal(response.status, 403)
+  assert.deepEqual(await response.json(), {
+    valid: false,
+    reason,
+    message: ({
+      LICENSE_INVALID: 'Key lisensi tidak ditemukan atau tidak valid.',
+      LICENSE_EXPIRED: 'Lisensi sudah kedaluwarsa. Hubungi administrator untuk memperpanjangnya.',
+      LICENSE_DISABLED: 'Lisensi dinonaktifkan oleh administrator.',
+    })[reason],
+  })
+}
 
-function checkClient(key, accepted) {
+function checkClient(key, accepted, reason) {
   if (!process.env.TAKO_EXE) return
-  const result = spawnSync(process.env.TAKO_EXE, ['check-license'], { env: { ...process.env, KEYTAKO_KEY: key }, encoding: 'utf8' })
+  const result = spawnSync(process.env.TAKO_EXE, ['check-license'], { env: { ...process.env, KEYTAKO_KEY: key, RUST_LOG: 'info' }, encoding: 'utf8' })
   assert.ifError(result.error)
   assert.equal(result.status, accepted ? 0 : 1, result.stderr)
-  assert.match(result.stdout + result.stderr, accepted ? /license accepted/ : /invalid, expired or disabled/)
+  assert.match(result.stdout + result.stderr, accepted ? /license accepted/ : /Masukkan Keytako key/)
+  if (reason) assert.match(result.stdout + result.stderr, reason)
 }
 
 test('admin session, issuance, validation, suspension and renewal', async t => {
@@ -34,8 +48,8 @@ test('admin session, issuance, validation, suspension and renewal', async t => {
   })
   assert.equal((await request('/licenses', { label, days: -1 })).status, 400)
   assert.equal((await request('/licenses', { label: ' ', days: 0 })).status, 400)
-  assert.equal((await validate('bad')).status, 401)
-  assert.equal((await validate('TAKO-' + '0'.repeat(32))).status, 403)
+  await rejection('TAKO-' + '0'.repeat(32), 'LICENSE_INVALID')
+  await rejection('invalid', 'LICENSE_INVALID')
   const { id, key } = await (await request('/licenses', { label, days: 1 })).json()
   assert.ok(Number.isInteger(id))
   const change = body => request(`/licenses/${id}`, body, 'PATCH')
@@ -46,15 +60,16 @@ test('admin session, issuance, validation, suspension and renewal', async t => {
   assert.equal(data.items[0].suffix, key.slice(-6))
   assert.ok(!JSON.stringify(data).includes(key) && !('key_hash' in data.items[0]))
   checkClient(key, true)
+  checkClient('TAKO-' + '0'.repeat(32), false, /Key tidak ditemukan atau tidak valid/)
   assert.equal((await change({ disabled: true })).status, 204)
-  assert.equal((await validate(key)).status, 403)
-  checkClient(key, false)
+  await rejection(key, 'LICENSE_DISABLED')
+  checkClient(key, false, /Key dinonaktifkan oleh administrator/)
   assert.equal((await change({ disabled: false })).status, 204)
   assert.equal((await validate(key)).status, 204)
   sql(`UPDATE licenses SET expires_at = now() WHERE id = ${id} AND label = '${label}'`)
-  assert.equal((await validate(key)).status, 403)
+  await rejection(key, 'LICENSE_EXPIRED')
   assert.equal((await (await list()).json()).items[0].status, 'expired')
-  checkClient(key, false)
+  checkClient(key, false, /Key sudah kedaluwarsa/)
   assert.equal((await change({ days: 30 })).status, 204)
   assert.equal((await validate(key)).status, 204)
   const permanent = await (await request('/licenses', { label, days: 0 })).json()
