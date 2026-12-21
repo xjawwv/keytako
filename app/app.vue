@@ -18,7 +18,7 @@ const date = new Intl.DateTimeFormat('id-ID', { dateStyle: 'medium', timeStyle: 
 const formatDate = (value: string) => date.format(new Date(value))
 const modal = ref<HTMLDialogElement>()
 const selected = ref<License>()
-const action = ref<'create' | 'extend' | 'toggle' | 'copy'>('create')
+const action = ref<'create' | 'extend' | 'toggle' | 'reset_hwid' | 'copy'>('create')
 const label = ref('')
 const days = ref(30)
 const key = ref('')
@@ -28,6 +28,7 @@ const message = ref('')
 const title = computed(() => ({
   create: 'Buat key baru', extend: 'Perpanjang lisensi', copy: 'Key berhasil dibuat',
   toggle: selected.value?.status === 'disabled' ? 'Aktifkan kembali' : 'Nonaktifkan key',
+  reset_hwid: 'Reset HWID',
 })[action.value])
 
 function navigate(overview: boolean, filter = '') {
@@ -52,7 +53,7 @@ async function load(page = 1) {
   if (data.value && page > 1 && !data.value.items.length) await load(Math.max(1, pages.value))
 }
 
-function open(mode: 'create' | 'extend' | 'toggle', license?: License) {
+function open(mode: 'create' | 'extend' | 'toggle' | 'reset_hwid', license?: License) {
   selected.value = license
   action.value = mode
   days.value = 30
@@ -75,7 +76,8 @@ async function save() {
     } else if (selected.value) {
       const license = selected.value
       await $fetch(`/api/licenses/${license.id}`, {
-        method: 'PATCH', body: action.value === 'toggle' ? { disabled: license.status !== 'disabled' } : { days: days.value },
+        method: 'PATCH', body: action.value === 'toggle' ? { disabled: license.status !== 'disabled' }
+          : action.value === 'reset_hwid' ? { reset_hwid: true } : { days: days.value },
       })
       modal.value?.close()
       await load(query.page)
@@ -183,10 +185,10 @@ async function logout() {
             <table class="table table-hover align-middle text-nowrap mb-0">
               <thead><tr>
                 <th>Pemilik</th><th>Status</th><th>Key lisensi</th><th>Berlaku hingga</th><th>Dibuat</th>
-                <template v-if="!dashboard"><th>Terakhir dipakai</th><th>Pemakaian</th><th class="text-end">Tindakan</th></template>
+                <template v-if="!dashboard"><th>Terakhir dipakai</th><th>Pemakaian</th><th>HWID</th><th class="text-end">Tindakan</th></template>
               </tr></thead>
               <tbody>
-                <tr v-if="!data.items.length" class="empty"><td :colspan="dashboard ? 5 : 8" class="text-center text-secondary">
+                <tr v-if="!data.items.length" class="empty"><td :colspan="dashboard ? 5 : 9" class="text-center text-secondary">
                   {{ data.total ? 'Tidak ada lisensi yang cocok.' : 'Belum ada lisensi.' }}
                   <button v-if="data.total" class="btn btn-link" @click="navigate(false)">Hapus filter</button>
                   <button v-else class="btn btn-link" @click="open('create')">Buat key pertama</button>
@@ -199,8 +201,10 @@ async function logout() {
                   <td data-label="Dibuat">{{ formatDate(license.created_at) }}</td>
                   <template v-if="!dashboard">
                     <td data-label="Terakhir dipakai">{{ license.last_used_at ? formatDate(license.last_used_at) : 'Belum dipakai' }}</td>
-                    <td data-label="Pemakaian">{{ license.uses }}</td>
-                    <td class="text-end">
+                  <td data-label="Pemakaian">{{ license.uses }}</td>
+                  <td data-label="HWID"><span class="badge rounded-pill" :class="license.hwid_bound ? 'bg-success-subtle text-success-emphasis' : 'bg-secondary-subtle text-secondary-emphasis'">{{ license.hwid_bound ? 'Terkunci' : 'Belum aktif' }}</span></td>
+                  <td class="text-end">
+                    <button v-if="license.hwid_bound" class="btn icon-button" title="Reset penguncian perangkat" :aria-label="`Reset HWID lisensi ${license.label}`" @click="open('reset_hwid', license)"><i class="bi bi-pc-display-horizontal text-warning-emphasis"/></button>
                       <button v-if="license.expires_at" class="btn icon-button" title="Perpanjang" :aria-label="`Perpanjang lisensi ${license.label}`" @click="open('extend', license)"><i class="bi bi-calendar-plus"/></button>
                       <button class="btn icon-button" :title="license.status === 'disabled' ? 'Aktifkan' : 'Nonaktifkan'" :aria-label="`${license.status === 'disabled' ? 'Aktifkan' : 'Nonaktifkan'} lisensi ${license.label}`" @click="open('toggle', license)"><i :class="license.status === 'disabled' ? 'bi bi-play-circle text-success' : 'bi bi-slash-circle text-danger'"/></button>
                     </td>
@@ -236,12 +240,15 @@ async function logout() {
         <input id="label" v-model.trim="label" class="form-control mb-3" required maxlength="80" pattern=".*\S.*" autofocus>
       </template>
       <p v-else class="text-break">{{ selected?.label }} · TAKO-••••{{ selected?.suffix }}</p>
-      <template v-if="action !== 'toggle'">
+      <template v-if="action === 'reset_hwid'">
+        <p>Perangkat lama kehilangan akses. Key dikunci kembali otomatis saat pertama kali dipakai di perangkat yang diizinkan.</p>
+      </template>
+      <template v-else-if="action !== 'toggle'">
         <label for="days" class="form-label">{{ action === 'create' ? 'Masa aktif (hari)' : 'Tambah hari' }}</label>
         <input id="days" v-model.number="days" class="form-control" type="number" :min="action === 'create' ? 0 : 1" max="3650" required>
         <div class="form-text">{{ action === 'create' ? 'Isi 0 untuk lisensi permanen.' : 'Dihitung dari akhir masa aktif atau sekarang jika sudah kedaluwarsa.' }}</div>
       </template>
-      <p v-else class="text-secondary">{{ selected?.status === 'disabled' ? 'Masa berlaku tidak berubah.' : 'Key ini akan ditolak saat TakoProxy dijalankan lagi.' }}</p>
+      <p v-else-if="action === 'toggle'" class="text-secondary">{{ selected?.status === 'disabled' ? 'Masa berlaku tidak berubah.' : 'Key ini akan ditolak saat TakoProxy dijalankan lagi.' }}</p>
       <div class="d-flex justify-content-end gap-2 mt-4">
         <button type="button" class="btn btn-light" :disabled="busy" @click="modal?.close()">Batal</button>
         <button class="btn" :class="action === 'toggle' && selected?.status !== 'disabled' ? 'btn-danger' : 'btn-primary'" :disabled="busy">{{ title }}</button>

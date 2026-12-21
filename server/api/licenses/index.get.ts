@@ -6,6 +6,7 @@ interface License {
   expires_at: string | null
   last_used_at: string | null
   uses: number
+  hwid_bound: boolean
   status: 'active' | 'expired' | 'disabled'
 }
 

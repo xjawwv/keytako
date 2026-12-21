@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import test from 'node:test'
 
 const url = new URL('/api', process.env.KEYTAKO_URL || `http://127.0.0.1:${process.env.KEYTAKO_PORT || 3100}`).href
 const sql = statement => execFileSync('docker', ['compose', 'exec', '-T', 'db', 'psql', '-U', 'keytako', '-v', 'ON_ERROR_STOP=1', '-c', statement])
+const bindFingerprint = (id, value) => sql(`UPDATE licenses SET hwid_hash = decode('${value}', 'hex'), bound_at = now() WHERE id = ${id}`)
 const label = `test-${randomUUID()}`
 const password = process.env.ADMIN_PASSWORD
 let cookie = ''
@@ -12,9 +13,19 @@ const request = (path, body, method = 'POST') => fetch(url + path, {
   method, headers: { cookie, 'Content-Type': 'application/json' }, body: JSON.stringify(body),
 })
 const list = () => request(`/licenses?q=${label}`, undefined, 'GET')
-const validate = key => fetch(`${url}/validate`, { method: 'POST', headers: { Authorization: `Bearer ${key}` } })
-const rejection = async (key, reason) => {
-  const response = await validate(key)
+const fingerprint = (name = 'device-a') => createHash('sha256').update(name).digest('hex')
+const deviceHwid = () => {
+  if (process.platform !== 'win32') return fingerprint()
+  const value = execFileSync('reg.exe', ['query', 'HKLM\\SOFTWARE\\Microsoft\\Cryptography', '/v', 'MachineGuid'], { encoding: 'utf8' })
+    .match(/MachineGuid\s+REG_SZ\s+(.+?)\s*$/m)?.[1]?.trim().toLowerCase()
+  assert.ok(value, 'MachineGuid must be readable for the Windows client test')
+  return createHash('sha256').update(value).digest('hex')
+}
+const validate = (key, hwid = deviceHwid()) => fetch(`${url}/validate`, {
+  method: 'POST', headers: { Authorization: `Bearer ${key}`, 'X-Keytako-Hwid': hwid },
+})
+const rejection = async (key, reason, hwid = fingerprint()) => {
+  const response = await validate(key, hwid)
   assert.equal(response.status, 403)
   assert.deepEqual(await response.json(), {
     valid: false,
@@ -23,6 +34,7 @@ const rejection = async (key, reason) => {
       LICENSE_INVALID: 'Key lisensi tidak ditemukan atau tidak valid.',
       LICENSE_EXPIRED: 'Lisensi sudah kedaluwarsa. Hubungi administrator untuk memperpanjangnya.',
       LICENSE_DISABLED: 'Lisensi dinonaktifkan oleh administrator.',
+      LICENSE_DEVICE_MISMATCH: 'Lisensi ini terkunci pada perangkat lain. Hubungi administrator untuk mereset HWID.',
     })[reason],
   })
 }
@@ -50,10 +62,14 @@ test('admin session, issuance, validation, suspension and renewal', async t => {
   assert.equal((await request('/licenses', { label: ' ', days: 0 })).status, 400)
   await rejection('TAKO-' + '0'.repeat(32), 'LICENSE_INVALID')
   await rejection('invalid', 'LICENSE_INVALID')
+  assert.equal((await fetch(`${url}/validate`, { method: 'POST', headers: { Authorization: `Bearer ${'TAKO-' + '0'.repeat(32)}` } })).status, 400)
+  assert.equal((await validate('TAKO-' + '0'.repeat(32), 'not-a-fingerprint')).status, 400)
   const { id, key } = await (await request('/licenses', { label, days: 1 })).json()
   assert.ok(Number.isInteger(id))
   const change = body => request(`/licenses/${id}`, body, 'PATCH')
   assert.equal((await validate(key)).status, 204)
+  await rejection(key, 'LICENSE_DEVICE_MISMATCH', fingerprint('device-b'))
+  assert.equal((await (await list()).json()).items[0].hwid_bound, true)
   const data = await (await list()).json()
   assert.equal(data.matches, 1)
   assert.equal(data.items[0].uses, 1)
@@ -61,6 +77,7 @@ test('admin session, issuance, validation, suspension and renewal', async t => {
   assert.ok(!JSON.stringify(data).includes(key) && !('key_hash' in data.items[0]))
   checkClient(key, true)
   checkClient('TAKO-' + '0'.repeat(32), false, /Key tidak ditemukan atau tidak valid/)
+  await rejection(key, 'LICENSE_DEVICE_MISMATCH', fingerprint('device-b'))
   assert.equal((await change({ disabled: true })).status, 204)
   await rejection(key, 'LICENSE_DISABLED')
   checkClient(key, false, /Key dinonaktifkan oleh administrator/)
@@ -72,9 +89,18 @@ test('admin session, issuance, validation, suspension and renewal', async t => {
   checkClient(key, false, /Key sudah kedaluwarsa/)
   assert.equal((await change({ days: 30 })).status, 204)
   assert.equal((await validate(key)).status, 204)
+  bindFingerprint(id, fingerprint('device-b'))
+  await rejection(key, 'LICENSE_DEVICE_MISMATCH', deviceHwid())
+  checkClient(key, false, /Key terkunci pada perangkat lain/)
+  assert.equal((await change({ reset_hwid: true })).status, 204)
+  assert.equal((await (await list()).json()).items[0].hwid_bound, false)
+  assert.equal((await validate(key)).status, 204)
+  assert.equal((await (await list()).json()).items[0].hwid_bound, true)
+  assert.equal((await change({ reset_hwid: true })).status, 204)
+  assert.equal((await change({ reset_hwid: true })).status, 404)
   const permanent = await (await request('/licenses', { label, days: 0 })).json()
   assert.equal((await validate(permanent.key)).status, 204)
-  assert.equal((await (await list()).json()).items[0].expires_at, null)
+  assert.equal((await (await list()).json()).items.find(license => license.id === permanent.id).expires_at, null)
   assert.equal((await request('/logout', {})).status, 204)
   assert.equal((await list()).status, 401)
 })

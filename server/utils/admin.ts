@@ -23,6 +23,7 @@ export async function adminBody(event: H3Event): Promise<Record<string, unknown>
 
 export function adminHandler<T>(handler: (event: H3Event, hash: Buffer) => Promise<T>) {
   return defineEventHandler(async event => {
+    await schemaReady
     const token = getCookie(event, sessionCookie)
     if (token && /^[a-f0-9]{64}$/.test(token)) {
       const hash = sessionHash(token)

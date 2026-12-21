@@ -4,6 +4,7 @@ const failures = new Map<string, number>()
 let reset = 0
 
 export default defineEventHandler(async event => {
+  await schemaReady
   const ip = getRequestIP(event) ?? 'unknown'
   if (Date.now() >= reset) {
     failures.clear()
