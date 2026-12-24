@@ -102,17 +102,30 @@ test('admin session, issuance, validation, suspension and renewal', async t => {
   const register = token => fetch(`${url}/validate`, {
     method: 'POST', headers: { Authorization: `Bearer ${key}`, 'X-Keytako-Hwid': deviceHwid(), 'X-VendFind-Key': token },
   })
-  const upload = token => fetch(`${url}/v1/vend-snapshots`, {
+  const upload = (token, vends = []) => fetch(`${url}/v1/vend-snapshots`, {
     method: 'POST', headers: { 'Content-Type': 'application/json', 'X-API-Key': token },
-    body: JSON.stringify({ schema_version: 1, world, vends: [{ x: 1, y: 2, item_id: 3, price: -2 }] }),
+    body: JSON.stringify({ schema_version: 1, world, vends }),
   })
   const first = generate(), second = generate()
   assert.equal((await upload(first)).status, 401)
   assert.equal((await register(first)).status, 204)
-  assert.equal((await upload(first)).status, 200)
+  const snapshot = await upload(first, [-3, -2, 0, -8].map((price, x) => ({ x, y: 2, item_id: x === 3 ? 341 : 340, price })))
+  assert.equal(snapshot.status, 200)
+  const { received_at } = await snapshot.json()
+  const search = query => fetch(`${url}/v1/vends/search?${query}`)
+  for (const query of ['', 'item_id=', 'item_id=0', 'item_id=0340', 'item_id=-1', 'item_id=1.5', 'item_id=65536', 'item_id=340&item_id=340']) {
+    assert.equal((await search(query)).status, 400, query)
+  }
+  const result = await search('item_id=340')
+  assert.equal(result.status, 200)
+  assert.match(result.headers.get('content-type'), /^application\/json/)
+  assert.equal(result.headers.get('cache-control'), 'public, max-age=10')
+  assert.deepEqual((await result.json()).results.filter(row => row.world === world),
+    [{ world, item_id: 340, price: -3, observed_at: received_at }])
   assert.equal((await register(second)).status, 204)
   assert.equal((await upload(first)).status, 401)
   assert.equal((await upload(second)).status, 200)
+  assert.ok(!(await (await search('item_id=340')).json()).results.some(row => row.world === world))
   assert.equal((await validate(key)).status, 204)
   assert.equal((await upload(second)).status, 401)
   assert.equal((await register(second)).status, 204)
