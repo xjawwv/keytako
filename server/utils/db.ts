@@ -30,16 +30,10 @@ export const schemaReady = (async () => {
       PRIMARY KEY (world, x, y)
     )`)
     await client.query('CREATE INDEX IF NOT EXISTS vend_listings_item_id_idx ON vend_listings (item_id)')
-    await client.query(`CREATE TABLE IF NOT EXISTS vend_api_tokens (
-      id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-      token_hash bytea UNIQUE NOT NULL,
-      suffix text NOT NULL,
-      created_at timestamptz NOT NULL DEFAULT now(),
-      last_used_at timestamptz,
-      disabled boolean NOT NULL DEFAULT false,
-      rate_window_at timestamptz NOT NULL DEFAULT now(),
-      request_count integer NOT NULL DEFAULT 0
-    )`)
+    await client.query(`ALTER TABLE licenses
+      ADD COLUMN IF NOT EXISTS vend_hash bytea UNIQUE,
+      ADD COLUMN IF NOT EXISTS vend_window timestamptz NOT NULL DEFAULT now(),
+      ADD COLUMN IF NOT EXISTS vend_requests integer NOT NULL DEFAULT 0`)
     await client.query('COMMIT')
   } catch (error) {
     await client.query('ROLLBACK')

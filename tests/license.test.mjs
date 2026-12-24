@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { createHash, randomUUID } from 'node:crypto'
+import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import test from 'node:test'
 
 const url = new URL('/api', process.env.KEYTAKO_URL || `http://127.0.0.1:${process.env.KEYTAKO_PORT || 3100}`).href
@@ -96,7 +96,28 @@ test('admin session, issuance, validation, suspension and renewal', async t => {
   assert.equal((await (await list()).json()).items[0].hwid_bound, false)
   assert.equal((await validate(key)).status, 204)
   assert.equal((await (await list()).json()).items[0].hwid_bound, true)
+  const world = randomBytes(12).toString('hex').toUpperCase()
+  t.after(() => sql(`DELETE FROM vend_snapshots WHERE world = '${world}'`))
+  const generate = () => `VF-${randomBytes(32).toString('hex')}`
+  const register = token => fetch(`${url}/validate`, {
+    method: 'POST', headers: { Authorization: `Bearer ${key}`, 'X-Keytako-Hwid': deviceHwid(), 'X-VendFind-Key': token },
+  })
+  const upload = token => fetch(`${url}/v1/vend-snapshots`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'X-API-Key': token },
+    body: JSON.stringify({ schema_version: 1, world, vends: [{ x: 1, y: 2, item_id: 3, price: -2 }] }),
+  })
+  const first = generate(), second = generate()
+  assert.equal((await upload(first)).status, 401)
+  assert.equal((await register(first)).status, 204)
+  assert.equal((await upload(first)).status, 200)
+  assert.equal((await register(second)).status, 204)
+  assert.equal((await upload(first)).status, 401)
+  assert.equal((await upload(second)).status, 200)
+  assert.equal((await validate(key)).status, 204)
+  assert.equal((await upload(second)).status, 401)
+  assert.equal((await register(second)).status, 204)
   assert.equal((await change({ reset_hwid: true })).status, 204)
+  assert.equal((await upload(second)).status, 401)
   assert.equal((await change({ reset_hwid: true })).status, 404)
   const permanent = await (await request('/licenses', { label, days: 0 })).json()
   assert.equal((await validate(permanent.key)).status, 204)

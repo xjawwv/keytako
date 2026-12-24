@@ -10,32 +10,22 @@ export default defineEventHandler(async event => {
     throw createError({ statusCode: 413, message: 'Payload harus 1–128 KB.' })
   }
   const rawToken = getHeader(event, 'x-api-key')
-  if (!rawToken || rawToken.length > 128) throw createError({ statusCode: 401 })
+  if (!rawToken || !/^VF-[a-f0-9]{64}$/.test(rawToken)) throw createError({ statusCode: 401 })
 
+  const { rows } = await db.query<{ allowed: boolean }>(`
+    UPDATE licenses SET
+      vend_requests = CASE WHEN vend_window <= now() - interval '1 minute' THEN 1 ELSE least(vend_requests + 1, 31) END,
+      vend_window = CASE WHEN vend_window <= now() - interval '1 minute' THEN now() ELSE vend_window END
+    WHERE vend_hash = $1 AND NOT disabled AND hwid_hash IS NOT NULL AND (expires_at IS NULL OR expires_at > now())
+    RETURNING vend_requests <= 30 AS allowed`, [digest(rawToken)])
+  if (!rows.length) throw createError({ statusCode: 401 })
+  if (!rows[0]!.allowed) throw createError({ statusCode: 429, message: 'Batas upload 30 per menit.' })
+
+  let body: unknown
+  try { body = JSON.parse((await readRawBody(event)) || '') }
+    catch { throw createError({ statusCode: 400, message: 'JSON tidak valid.' }) }
   const client = await db.connect()
   try {
-    await client.query('BEGIN')
-    const tokenResult = await client.query<{ id: number }>(
-      'SELECT id FROM vend_api_tokens WHERE token_hash = $1 AND disabled = false FOR UPDATE',
-      [digest(rawToken)],
-    )
-    const token = tokenResult.rows[0]
-    if (!token) throw createError({ statusCode: 401 })
-
-    const limit = await client.query<{ allowed: boolean }>(`
-      UPDATE vend_api_tokens
-      SET rate_window_at = CASE WHEN rate_window_at <= now() - interval '1 minute' THEN now() ELSE rate_window_at END,
-          request_count = CASE WHEN rate_window_at <= now() - interval '1 minute' THEN 1 ELSE request_count + 1 END,
-          last_used_at = now()
-      WHERE id = $1
-      RETURNING request_count <= 30 AS allowed`, [token.id])
-    const allowed = limit.rows[0]!.allowed
-    await client.query('COMMIT')
-    if (!allowed) throw createError({ statusCode: 429, message: 'Batas upload 30 per menit.' })
-
-    let body: unknown
-    try { body = JSON.parse((await readRawBody(event)) || '') }
-    catch { throw createError({ statusCode: 400, message: 'JSON tidak valid.' }) }
     if (!body || typeof body !== 'object' || Array.isArray(body)) throw createError({ statusCode: 400 })
     const data = body as Record<string, unknown>
     const world = typeof data.world === 'string' ? data.world.toUpperCase() : ''

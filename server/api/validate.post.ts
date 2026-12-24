@@ -19,6 +19,8 @@ export default defineEventHandler(async event => {
   if (!key) return rejection(event, 'invalid')
   if (!hwid || !/^[a-f0-9]{64}$/.test(hwid)) throw createError({ statusCode: 400, message: 'A valid HWID fingerprint is required.' })
   const hwidHash = digest(hwid)
+  const vendKey = getHeader(event, 'x-vendfind-key')
+  if (vendKey !== undefined && !/^VF-[a-f0-9]{64}$/.test(vendKey)) throw createError({ statusCode: 400 })
 
   const client = await db.connect()
   try {
@@ -43,12 +45,13 @@ export default defineEventHandler(async event => {
       await client.query('ROLLBACK')
       return rejection(event, 'device_mismatch')
     }
-    await client.query(`UPDATE licenses SET hwid_hash = coalesce(hwid_hash, $2), bound_at = coalesce(bound_at, now()), last_used_at = now(), uses = uses + 1
-      WHERE key_hash = $1`, [digest(key), hwidHash])
+    await client.query(`UPDATE licenses SET hwid_hash = coalesce(hwid_hash, $2), bound_at = coalesce(bound_at, now()), last_used_at = now(), uses = uses + 1, vend_hash = $3
+      WHERE key_hash = $1`, [digest(key), hwidHash, vendKey ? digest(vendKey) : null])
     await client.query('COMMIT')
     return sendNoContent(event)
   } catch (error) {
     await client.query('ROLLBACK')
+    if ((error as { code?: string }).code === '23505') throw createError({ statusCode: 409 })
     throw error
   } finally {
     client.release()

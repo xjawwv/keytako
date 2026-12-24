@@ -1,6 +1,21 @@
 # Context Website VendFind
 
-Dokumen ini adalah brief untuk AI/developer yang akan membuat website dan backend pencarian vend. Implementasi proxy saat ini **belum mengirim data ke website**; proxy hanya menyimpan snapshot lokal di `parser.json`. Jangan menganggap endpoint atau autentikasi di bawah sudah tersedia.
+## Integrasi TakoProxy — backend upload tersedia
+
+Upload bersifat opt-in. Saat aktif, buat satu token acak per sesi proxy dan simpan hanya di memori. Contoh Rust dengan `getrandom` 0.3:
+
+```rust
+fn vend_key() -> Result<String, getrandom::Error> {
+    let mut bytes = [0u8; 32];
+    getrandom::fill(&mut bytes)?;
+    let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+    Ok(format!("VF-{hex}"))
+}
+```
+
+1. Sertakan `X-VendFind-Key: VF-<64 hex lowercase>` pada setiap `POST /api/validate` bersama Bearer lisensi dan `X-Keytako-Hwid` yang sudah digunakan. Tunggu 204. Token baru menggantikan yang lama. Validasi berhasil tanpa header ini mencabut akses upload; lakukan saat opt-out. Jika generator gagal, lanjutkan validasi tanpa VendFind.
+2. Kirim satu world per `POST /api/v1/vend-snapshots` dengan `X-API-Key` berisi token tadi, `Content-Type: application/json` dan `Content-Length`. Jangan sertakan lisensi atau HWID dalam upload. Gunakan HTTPS dan jangan catat header rahasia.
+3. Maksimal 128 KiB, 1.000 vend, 30 request/menit per lisensi. Bila 429, tunda 60 detik. Bila 401, hentikan upload hingga validasi berikutnya. Jangan blokir koneksi game. Pencarian di bawah masih usulan.
 
 ## Tujuan
 
