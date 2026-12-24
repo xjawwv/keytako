@@ -16,7 +16,30 @@ export const schemaReady = (async () => {
         CASE WHEN disabled THEN 'disabled'
              WHEN expires_at <= now() THEN 'expired'
              ELSE 'active' END AS status
-      FROM licenses`)
+       FROM licenses`)
+    await client.query(`CREATE TABLE IF NOT EXISTS vend_snapshots (
+      world text PRIMARY KEY CHECK (world ~ '^[A-Z0-9]{1,24}$'),
+      received_at timestamptz NOT NULL DEFAULT now()
+    )`)
+    await client.query(`CREATE TABLE IF NOT EXISTS vend_listings (
+      world text NOT NULL REFERENCES vend_snapshots(world) ON DELETE CASCADE,
+      x smallint NOT NULL CHECK (x BETWEEN 0 AND 255),
+      y smallint NOT NULL CHECK (y BETWEEN 0 AND 255),
+      item_id integer NOT NULL CHECK (item_id BETWEEN 1 AND 2147483647),
+      price integer NOT NULL CHECK (price BETWEEN -1000000 AND 1000000),
+      PRIMARY KEY (world, x, y)
+    )`)
+    await client.query('CREATE INDEX IF NOT EXISTS vend_listings_item_id_idx ON vend_listings (item_id)')
+    await client.query(`CREATE TABLE IF NOT EXISTS vend_api_tokens (
+      id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+      token_hash bytea UNIQUE NOT NULL,
+      suffix text NOT NULL,
+      created_at timestamptz NOT NULL DEFAULT now(),
+      last_used_at timestamptz,
+      disabled boolean NOT NULL DEFAULT false,
+      rate_window_at timestamptz NOT NULL DEFAULT now(),
+      request_count integer NOT NULL DEFAULT 0
+    )`)
     await client.query('COMMIT')
   } catch (error) {
     await client.query('ROLLBACK')
