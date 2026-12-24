@@ -16,13 +16,14 @@ Repo website: `D:\Repository\uncensosored\KeySystem` (Nuxt/Nitro + PostgreSQL).
 GET /api/v1/vends/search?item_id=340 HTTP/1.1
 Host: tako.trivalabs.dev
 Accept: application/json
+X-API-Key: VF-<64 hex lowercase>
 ```
 
-Endpoint baca publik, tanpa body, cookie, license key, HWID, atau token upload. Pastikan middleware admin dan fallback halaman web tidak mengalihkan path ini ke halaman login atau HTML. Gunakan batas request di reverse proxy untuk mencegah penyalahgunaan.
+Wajib memakai token VendFind yang sama dengan upload. Daftarkan token melalui `X-VendFind-Key` saat `POST /api/validate` dan tunggu 204. Kirim `X-API-Key` lewat HTTPS hanya ke backend tepercaya. Jangan masukkan token ke URL atau log. GET tidak memerlukan cookie, license key, HWID, atau body. Tanpa token aktif, server mengembalikan 401 dan proxy memakai hasil lokal. Pencarian tidak boleh mengaktifkan upload otomatis.
 
 `item_id` wajib satu string digit desimal, tanpa nol di depan, bernilai 1–65535. Tolak parameter hilang, duplikat, pecahan, negatif, dan di luar rentang dengan HTTP 400. Gunakan parameter SQL `$1` dengan nilai `Number(raw)` setelah validasi dan `await schemaReady`.
 
-Contoh respons **200** (`Content-Type: application/json`, `Cache-Control: public, max-age=10`):
+Contoh respons **200** (`Content-Type: application/json`, `Cache-Control: private, no-store`):
 
 ```json
 {
@@ -56,14 +57,15 @@ Kembalikan `{ results: rows }`. Periksa tipe hasil serialisasi `pg`: proxy mengh
 ## Verifikasi sebelum dan sesudah deploy
 
 1. Jalankan `npm run typecheck` di KeySystem. Uji dengan database dev: world A memiliki harga `-3`, `-2`, `0` untuk ID 340 dan `-8` untuk ID 341. Pencarian 340 harus menghasilkan A sekali dengan harga `-3`. Setelah snapshot A diganti tanpa ID 340, A harus hilang dari hasil setelah cache kedaluwarsa.
-2. Pastikan build Nitro menyertakan `server/api/v1/vends/search.get.ts` dan reverse proxy meneruskan `/api/v1/vends/search` ke backend yang sama dengan POST. Jalankan pemeriksaan produksi berikut tanpa token:
+2. Pastikan reverse proxy meneruskan `X-API-Key` ke backend yang sama dengan POST. Hapus cache publik lama untuk path pencarian. Gunakan token terdaftar dari environment untuk dua pemeriksaan terakhir:
 
 ```powershell
 curl.exe -i "https://tako.trivalabs.dev/api/v1/vends/search?item_id=340"
-curl.exe -i "https://tako.trivalabs.dev/api/v1/vends/search?item_id=0"
+Invoke-RestMethod -Headers @{ 'X-API-Key' = $env:VENDFIND_TOKEN } -Uri 'https://tako.trivalabs.dev/api/v1/vends/search?item_id=340'
+Invoke-RestMethod -Headers @{ 'X-API-Key' = $env:VENDFIND_TOKEN } -Uri 'https://tako.trivalabs.dev/api/v1/vends/search?item_id=0'
 ```
 
-3. GET pertama harus menghasilkan HTTP 200 JSON dengan `results`, kedua HTTP 400. Respons 200 berisi HTML menandakan routing atau deployment perlu diperbaiki. Di game, pilih Chandelier dari `/vf chand` dan pastikan peringatan `Database unavailable` hilang.
+3. Urutan respons: 401 tanpa token, 200 JSON dengan `results`, lalu 400 untuk ID salah. Di game, pilih Chandelier dari `/vf chand` dan pastikan peringatan `Database unavailable` hilang.
 
 ## Caddy di host produksi
 

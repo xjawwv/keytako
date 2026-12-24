@@ -112,24 +112,30 @@ test('admin session, issuance, validation, suspension and renewal', async t => {
   const snapshot = await upload(first, [-3, -2, 0, -8].map((price, x) => ({ x, y: 2, item_id: x === 3 ? 341 : 340, price })))
   assert.equal(snapshot.status, 200)
   const { received_at } = await snapshot.json()
-  const search = query => fetch(`${url}/v1/vends/search?${query}`)
+  const search = (query, token = first) => fetch(`${url}/v1/vends/search?${query}`, {
+    headers: token ? { 'X-API-Key': token } : {},
+  })
+  for (const token of ['', key, second]) assert.equal((await search('item_id=340', token)).status, 401)
   for (const query of ['', 'item_id=', 'item_id=0', 'item_id=0340', 'item_id=-1', 'item_id=1.5', 'item_id=65536', 'item_id=340&item_id=340']) {
     assert.equal((await search(query)).status, 400, query)
   }
   const result = await search('item_id=340')
   assert.equal(result.status, 200)
   assert.match(result.headers.get('content-type'), /^application\/json/)
-  assert.equal(result.headers.get('cache-control'), 'public, max-age=10')
+  assert.equal(result.headers.get('cache-control'), 'private, no-store')
   assert.deepEqual((await result.json()).results.filter(row => row.world === world),
     [{ world, item_id: 340, price: -3, observed_at: received_at }])
   assert.equal((await register(second)).status, 204)
   assert.equal((await upload(first)).status, 401)
   assert.equal((await upload(second)).status, 200)
-  assert.ok(!(await (await search('item_id=340')).json()).results.some(row => row.world === world))
+  assert.equal((await search('item_id=340')).status, 401)
+  assert.ok(!(await (await search('item_id=340', second)).json()).results.some(row => row.world === world))
   assert.equal((await validate(key)).status, 204)
   assert.equal((await upload(second)).status, 401)
+  assert.equal((await search('item_id=340', second)).status, 401)
   assert.equal((await register(second)).status, 204)
   assert.equal((await change({ reset_hwid: true })).status, 204)
+  assert.equal((await search('item_id=340', second)).status, 401)
   assert.equal((await upload(second)).status, 401)
   assert.equal((await change({ reset_hwid: true })).status, 404)
   const permanent = await (await request('/licenses', { label, days: 0 })).json()
