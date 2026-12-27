@@ -12,12 +12,12 @@ export default defineEventHandler(async event => {
   const rawToken = getHeader(event, 'x-api-key')
   if (!rawToken || !/^VF-[a-f0-9]{64}$/.test(rawToken)) throw createError({ statusCode: 401 })
 
-  const { rows } = await db.query<{ allowed: boolean }>(`
+  const { rows } = await db.query<{ id: number; allowed: boolean }>(`
     UPDATE licenses SET
       vend_requests = CASE WHEN vend_window <= now() - interval '1 minute' THEN 1 ELSE least(vend_requests + 1, 31) END,
       vend_window = CASE WHEN vend_window <= now() - interval '1 minute' THEN now() ELSE vend_window END
     WHERE vend_hash = $1 AND NOT disabled AND hwid_hash IS NOT NULL AND (expires_at IS NULL OR expires_at > now())
-    RETURNING vend_requests <= 30 AS allowed`, [digest(rawToken)])
+    RETURNING id, vend_requests <= 30 AS allowed`, [digest(rawToken)])
   if (!rows.length) throw createError({ statusCode: 401 })
   if (!rows[0]!.allowed) throw createError({ statusCode: 429, message: 'Batas upload 30 per menit.' })
 
@@ -57,6 +57,9 @@ export default defineEventHandler(async event => {
       await client.query('INSERT INTO vend_listings (world, x, y, item_id, price, item_name) VALUES ($1, $2, $3, $4, $5, $6)',
         [world, vend.x, vend.y, vend.item_id, vend.price, vend.item_name?.trim() ?? null])
     }
+    await client.query('INSERT INTO vend_uploads (license_id, received_at, vend_count) VALUES ($1, $2, $3)',
+      [rows[0]!.id, snapshot.rows[0]!.received_at, vends.length])
+    await client.query('DELETE FROM vend_uploads WHERE id <= (SELECT id FROM vend_uploads ORDER BY id DESC OFFSET 50 LIMIT 1)')
     await client.query('COMMIT')
     return { ok: true, world, accepted_vends: vends.length, received_at: Math.floor(snapshot.rows[0]!.received_at.getTime() / 1000) }
   } catch (error) {

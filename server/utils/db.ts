@@ -31,6 +31,12 @@ export const schemaReady = (async () => {
     )`)
     await client.query('ALTER TABLE vend_listings ADD COLUMN IF NOT EXISTS item_name text')
     await client.query('CREATE INDEX IF NOT EXISTS vend_listings_item_id_idx ON vend_listings (item_id)')
+    await client.query(`CREATE TABLE IF NOT EXISTS vend_uploads (
+      id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+      license_id integer NOT NULL REFERENCES licenses(id) ON DELETE CASCADE,
+      received_at timestamptz NOT NULL,
+      vend_count integer NOT NULL CHECK (vend_count BETWEEN 0 AND 1000)
+    )`)
     await client.query(`ALTER TABLE licenses
       ADD COLUMN IF NOT EXISTS vend_hash bytea UNIQUE,
       ADD COLUMN IF NOT EXISTS vend_window timestamptz NOT NULL DEFAULT now(),
