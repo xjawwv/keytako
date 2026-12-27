@@ -37,6 +37,7 @@ CREATE TABLE IF NOT EXISTS vend_listings (
   x smallint NOT NULL CHECK (x BETWEEN 0 AND 255),
   y smallint NOT NULL CHECK (y BETWEEN 0 AND 255),
   item_id integer NOT NULL CHECK (item_id BETWEEN 1 AND 2147483647),
+  item_name text,
   price integer NOT NULL CHECK (price BETWEEN -1000000 AND 1000000),
   PRIMARY KEY (world, x, y)
 );

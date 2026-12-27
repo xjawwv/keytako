@@ -1,21 +1,6 @@
 # Context Website VendFind
 
-## Integrasi TakoProxy — backend upload tersedia
-
-Upload bersifat opt-in. Saat aktif, buat satu token acak per sesi proxy dan simpan hanya di memori. Contoh Rust dengan `getrandom` 0.3:
-
-```rust
-fn vend_key() -> Result<String, getrandom::Error> {
-    let mut bytes = [0u8; 32];
-    getrandom::fill(&mut bytes)?;
-    let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
-    Ok(format!("VF-{hex}"))
-}
-```
-
-1. Sertakan `X-VendFind-Key: VF-<64 hex lowercase>` pada setiap `POST /api/validate` bersama Bearer lisensi dan `X-Keytako-Hwid` yang sudah digunakan. Tunggu 204. Token baru menggantikan yang lama. Validasi berhasil tanpa header ini mencabut akses upload; lakukan saat opt-out. Jika generator gagal, lanjutkan validasi tanpa VendFind.
-2. Kirim satu world per `POST /api/v1/vend-snapshots` dengan `X-API-Key` berisi token tadi, `Content-Type: application/json` dan `Content-Length`. Jangan sertakan lisensi atau HWID dalam upload. Gunakan HTTPS dan jangan catat header rahasia.
-3. Maksimal 128 KiB, 1.000 vend, 30 request/menit per lisensi. Bila 429, tunda 60 detik. Bila 401, hentikan upload hingga validasi berikutnya. Jangan blokir koneksi game. Pencarian di bawah masih usulan.
+Base URL: `https://tako.trivalabs.dev`. Jalankan `tako-proxy.exe vend-upload enable` lalu restart untuk mengaktifkan upload. Proxy membuat token acak 32 byte (`VF-` + 64 digit hex kecil), menyimpannya di Windows Credential Manager per instalasi, dan mengganti token manual lama secara otomatis. `tako-proxy.exe vend-upload disable` menghapus token lokal. Upload hanya mencakup snapshot baru dengan 1–1.000 listing; world kosong tidak menghapus data lama di server, sehingga expiry tetap diperlukan.
 
 ## Tujuan
 
@@ -52,12 +37,13 @@ Proxy menyimpan `parser.json` di folder data aplikasi. Format versi 1:
 
 ## API MVP yang disarankan
 
-Kontrak awal untuk dibahas/diimplementasikan; ini bukan API yang sudah ada.
+Kontrak awal yang disarankan; sesuaikan dengan API yang benar-benar dideploy.
 
 ### Unggah snapshot
 
 ```http
 POST /api/v1/vend-snapshots
+X-API-Key: <token-vendfind>
 Content-Type: application/json
 ```
 
@@ -85,10 +71,11 @@ Response yang disarankan:
 ### Cari listing
 
 ```http
-GET /api/v1/vends/search?q=chandelier&limit=25&cursor=...
+GET /api/v1/vends/search?item_id=2944
+X-API-Key: <token-vendfind-terdaftar>
 ```
 
-`q` menerima item ID exact jika berupa angka, atau pencocokan nama item case-insensitive/partial. Backend membutuhkan sumber item ID-ke-nama yang jelas dan berversi; jangan mengasumsikan `parser.json` memiliki nama item. Jika nama item tidak ada di backend, pencarian ID tetap harus berfungsi.
+Proxy mencocokkan nama di `items.dat`. Endpoint baca memerlukan token VendFind yang sama dengan upload, menerima ID 1–65535 dan mengembalikan maksimal 50 world berbeda dengan harga nonnol termurah untuk setiap world. `observed_at` berasal dari `received_at` server dalam detik Unix. Setelah warp, proxy menunggu 3 detik sejak map dan posisi pemain siap sebelum memulai pathfinding.
 
 Response yang disarankan:
 
@@ -97,16 +84,11 @@ Response yang disarankan:
   "results": [
     {
       "world": "UPLOD",
-      "x": 25,
-      "y": 35,
       "item_id": 2944,
-      "item_name": "Example Item",
       "price": 10,
-      "received_at": 1798130900,
-      "stale": false
+      "observed_at": 1798130900
     }
-  ],
-  "next_cursor": null
+  ]
 }
 ```
 
@@ -123,7 +105,7 @@ Urutkan berdasarkan harga efektif per item, termurah dulu:
 - Pastikan semua listing dalam satu snapshot ditulis bersama: snapshot setengah tersimpan tidak boleh menggantikan snapshot yang valid.
 - Deduplikasi posisi berdasarkan `(world, x, y)`. Untuk input berisi koordinat duplikat, tentukan aturan secara konsisten (disarankan reject atau last-entry-wins, lalu dokumentasikan).
 - Tetapkan masa kedaluwarsa/freshness di server. Tampilkan `received_at` atau label seperti “terlihat 3 jam lalu”; jangan menyajikan snapshot lama seolah-olah live.
-- Endpoint pencarian publik dapat memakai cache singkat. Jangan cache hasil lebih lama daripada freshness yang ditampilkan.
+- Gunakan `Cache-Control: private, no-store` untuk hasil pencarian terautentikasi.
 
 ## Keamanan dan privasi
 
@@ -144,18 +126,18 @@ Urutkan berdasarkan harga efektif per item, termurah dulu:
 
 ## Hubungan dengan proxy saat ini
 
-- `/vendfind` dan `/vf` yang sudah ada hanya membaca snapshot lokal `parser.json`; keduanya belum memakai endpoint website.
+- `/vendfind` dan `/vf` mencari melalui API dan memakai `parser.json` jika API tidak tersedia. Worker upload memakai antrean terbatas, timeout 5 detik, jeda minimal 2 detik antarrequest dan batas body 128 KiB. Tidak ada pengiriman ulang otomatis.
 - `parser.json` pada client saat ini menyimpan `observed_at` serta semua vend per world. Endpoint ingest yang disarankan mengirim **satu world per request**, menghilangkan waktu client, lalu server membubuhkan waktu penerimaan.
-- Sebelum menghubungkan proxy, tetapkan URL produksi, format response/error, batas ukuran, mekanisme autentikasi/rate limit, dan strategi retry. Upload harus non-blocking bagi proses masuk world dan tidak boleh mengganggu koneksi game.
+- `POST /api/validate` menerima Bearer license, `X-Keytako-HWID` dan, bila opt-in, `X-VendFind-Key`. Respons 204 mengonfirmasi validasi. Hanya token VendFind yang dikirim sebagai `X-API-Key` ke endpoint upload. Batas backend 30 request/menit per lisensi. Proxy menghentikan worker pada 401/403 dan menunggu 60 detik pada 429.
+- Satu lisensi hanya memiliki satu `vend_hash`. Validasi sukses tanpa header VendFind menghapus hash; token lain menggantikannya. Reset HWID atau penonaktifan lisensi juga menghapus hash. Lisensi kedaluwarsa tidak dapat mengunggah.
 - Perubahan format API harus diberi versi; jangan mengubah schema lokal secara diam-diam.
 
 ## Belum diputuskan
 
-1. Domain dan URL deployment/API.
-2. Sumber resmi/berlisensi untuk lookup nama item berdasarkan ID dan proses pembaruan datanya.
-3. Apakah unggah snapshot diaktifkan otomatis atau perlu opt-in toggle di proxy.
-4. Retensi snapshot dan ambang stale yang ditampilkan.
-5. Teknologi hosting/database dan model autentikasi/anti-abuse.
-6. Apakah website hanya untuk komunitas atau juga akan punya akun, moderasi, laporan, dan penghapusan data.
+1. Sumber resmi/berlisensi untuk lookup nama item berdasarkan ID dan proses pembaruan datanya.
+2. Kebijakan penghapusan listing jika world menjadi kosong.
+3. Retensi snapshot dan ambang stale yang ditampilkan.
+4. Teknologi hosting/database dan model autentikasi/anti-abuse.
+5. Apakah website hanya untuk komunitas atau juga akan punya akun, moderasi, laporan, dan penghapusan data.
 
 AI yang mengerjakan website harus mengajukan pertanyaan atau membuat pilihan yang eksplisit untuk bagian “Belum diputuskan”; jangan mengarang credential atau menganggap backend sudah tersedia.

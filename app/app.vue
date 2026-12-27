@@ -10,7 +10,8 @@ const filters = [
 const route = useRoute()
 const router = useRouter()
 const dashboard = ref(route.query.page !== 'license')
-const heading = computed(() => dashboard.value ? 'Dasbor' : 'Lisensi')
+const vendfind = computed(() => route.query.page === 'vendfind')
+const heading = computed(() => vendfind.value ? 'VendFind' : dashboard.value ? 'Dasbor' : 'Lisensi')
 const search = ref('')
 const query = reactive({ status: '', q: '', page: 1 })
 const { data, error, refresh, clear, status } = await useFetch('/api/licenses', { query, watch: false, retry: 0 })
@@ -41,7 +42,7 @@ function navigate(overview: boolean, filter = '') {
   return load()
 }
 watch(() => route.query.page, page => {
-  if (dashboard.value !== (page !== 'license')) void navigate(page !== 'license')
+  if (page !== 'vendfind' && dashboard.value !== (page !== 'license')) void navigate(page !== 'license')
 })
 
 let searchTimer: ReturnType<typeof setTimeout>
@@ -138,9 +139,10 @@ async function logout() {
           <button class="btn-close d-md-none" data-bs-dismiss="offcanvas" data-bs-target="#navigation" aria-label="Tutup menu"/>
         </div>
         <nav class="nav flex-column flex-grow-1 p-2 gap-1">
-          <button class="nav-link" :aria-current="dashboard ? 'page' : undefined" data-bs-dismiss="offcanvas" data-bs-target="#navigation" @click="navigate(true)"><i class="bi bi-grid"/>Dasbor</button>
+          <button class="nav-link" :aria-current="!vendfind && dashboard ? 'page' : undefined" data-bs-dismiss="offcanvas" data-bs-target="#navigation" @click="navigate(true)"><i class="bi bi-grid"/>Dasbor</button>
           <div class="nav-label mt-2">TakoProxy</div>
-          <button class="nav-link" :aria-current="!dashboard ? 'page' : undefined" data-bs-dismiss="offcanvas" data-bs-target="#navigation" @click="navigate(false)"><i class="bi bi-key"/>Lisensi</button>
+          <button class="nav-link" :aria-current="!vendfind && !dashboard ? 'page' : undefined" data-bs-dismiss="offcanvas" data-bs-target="#navigation" @click="navigate(false)"><i class="bi bi-key"/>Lisensi</button>
+          <button class="nav-link" :aria-current="vendfind ? 'page' : undefined" data-bs-dismiss="offcanvas" data-bs-target="#navigation" @click="router.push({ query: { page: 'vendfind' } })"><i class="bi bi-shop"/>VendFind</button>
         </nav>
         <div class="d-flex align-items-center gap-2 border-top px-3 py-2 fw-medium">
           <span class="avatar rounded-circle">A</span>Administrator
@@ -155,6 +157,8 @@ async function logout() {
         <img src="/tako.svg" width="24" alt="Keytako">{{ heading }}
       </header>
       <main class="app-main overflow-auto">
+        <VendFind v-if="vendfind" @expired="load()" />
+        <template v-else>
         <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-4">
           <div>
             <h1 class="d-none d-md-block mb-1">{{ heading }}</h1>
@@ -226,6 +230,7 @@ async function logout() {
             <button class="btn icon-button" aria-label="Berikutnya" :disabled="query.page >= pages || status === 'pending'" @click="load(query.page + 1)"><i class="bi bi-chevron-right"/></button>
           </div>
         </section>
+        </template>
       </main>
     </div>
   </div>

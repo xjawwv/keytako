@@ -1,4 +1,4 @@
-type Vend = { x: number; y: number; item_id: number; price: number }
+type Vend = { x: number; y: number; item_id: number; item_name?: string; price: number }
 
 export default defineEventHandler(async event => {
   await schemaReady
@@ -37,6 +37,8 @@ export default defineEventHandler(async event => {
     for (const vend of vends as unknown[]) {
       if (!vend || typeof vend !== 'object' || Array.isArray(vend)) throw createError({ statusCode: 400 })
       const v = vend as Partial<Vend>
+      if (v.item_name !== undefined && (typeof v.item_name !== 'string' || !v.item_name.trim() ||
+          Buffer.byteLength(v.item_name) > 128 || /\p{Cc}/u.test(v.item_name))) throw createError({ statusCode: 400 })
       if (!Number.isInteger(v.x) || v.x! < 0 || v.x! > 255 || !Number.isInteger(v.y) || v.y! < 0 || v.y! > 255 ||
           !Number.isInteger(v.item_id) || v.item_id! < 1 || v.item_id! > 2147483647 ||
           !Number.isInteger(v.price) || Math.abs(v.price!) > 1000000) throw createError({ statusCode: 400 })
@@ -52,8 +54,8 @@ export default defineEventHandler(async event => {
       RETURNING received_at`, [world])
     await client.query('DELETE FROM vend_listings WHERE world = $1', [world])
     for (const vend of vends as Vend[]) {
-      await client.query('INSERT INTO vend_listings (world, x, y, item_id, price) VALUES ($1, $2, $3, $4, $5)',
-        [world, vend.x, vend.y, vend.item_id, vend.price])
+      await client.query('INSERT INTO vend_listings (world, x, y, item_id, price, item_name) VALUES ($1, $2, $3, $4, $5, $6)',
+        [world, vend.x, vend.y, vend.item_id, vend.price, vend.item_name?.trim() ?? null])
     }
     await client.query('COMMIT')
     return { ok: true, world, accepted_vends: vends.length, received_at: Math.floor(snapshot.rows[0]!.received_at.getTime() / 1000) }

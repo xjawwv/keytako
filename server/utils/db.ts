@@ -29,6 +29,7 @@ export const schemaReady = (async () => {
       price integer NOT NULL CHECK (price BETWEEN -1000000 AND 1000000),
       PRIMARY KEY (world, x, y)
     )`)
+    await client.query('ALTER TABLE vend_listings ADD COLUMN IF NOT EXISTS item_name text')
     await client.query('CREATE INDEX IF NOT EXISTS vend_listings_item_id_idx ON vend_listings (item_id)')
     await client.query(`ALTER TABLE licenses
       ADD COLUMN IF NOT EXISTS vend_hash bytea UNIQUE,

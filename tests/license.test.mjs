@@ -109,9 +109,19 @@ test('admin session, issuance, validation, suspension and renewal', async t => {
   const first = generate(), second = generate()
   assert.equal((await upload(first)).status, 401)
   assert.equal((await register(first)).status, 204)
-  const snapshot = await upload(first, [-3, -2, 0, -8].map((price, x) => ({ x, y: 2, item_id: x === 3 ? 341 : 340, price })))
+  const vends = [-3, -2, 0, -8].map((price, x) => ({ x, y: 2, item_id: x === 3 ? 341 : 340, price }))
+  vends[0].item_name = label
+  assert.equal((await upload(first, [{ ...vends[0], item_name: 'a'.repeat(129) }])).status, 400)
+  const snapshot = await upload(first, vends)
   assert.equal(snapshot.status, 200)
   const { received_at } = await snapshot.json()
+  for (const path of ['/vendfind', `/vendfind/${world}`]) assert.equal((await fetch(url + path)).status, 401)
+  const listings = await (await request(`/vendfind?q=${world}&sort=price`, undefined, 'GET')).json()
+  assert.deepEqual(listings.items.map(v => v.price), [-8, -3, -2])
+  const byName = await (await request(`/vendfind?q=${label}`, undefined, 'GET')).json()
+  assert.equal(byName.items[0].world, world)
+  const detail = await (await request(`/vendfind/${world}`, undefined, 'GET')).json()
+  assert.deepEqual(detail.body, { schema_version: 1, world, vends })
   const search = (query, token = first) => fetch(`${url}/v1/vends/search?${query}`, {
     headers: token ? { 'X-API-Key': token } : {},
   })
