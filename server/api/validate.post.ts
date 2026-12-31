@@ -1,4 +1,5 @@
 import type { H3Event } from 'h3'
+import { randomBytes } from 'node:crypto'
 
 const messages = {
   invalid: 'Key lisensi tidak ditemukan atau tidak valid.',
@@ -45,9 +46,11 @@ export default defineEventHandler(async event => {
       await client.query('ROLLBACK')
       return rejection(event, 'device_mismatch')
     }
-    await client.query(`UPDATE licenses SET hwid_hash = coalesce(hwid_hash, $2), bound_at = coalesce(bound_at, now()), last_used_at = now(), uses = uses + 1, vend_hash = $3
-      WHERE key_hash = $1`, [digest(key), hwidHash, vendKey ? digest(vendKey) : null])
+    const session = getHeader(event, 'x-tako-presence') === '1' ? randomBytes(32).toString('hex') : null
+    await client.query(`UPDATE licenses SET hwid_hash = coalesce(hwid_hash, $2), bound_at = coalesce(bound_at, now()), last_used_at = now(), uses = uses + 1, vend_hash = $3, presence_hash = coalesce($4, presence_hash)
+      WHERE key_hash = $1`, [digest(key), hwidHash, vendKey ? digest(vendKey) : null, session ? digest(session) : null])
     await client.query('COMMIT')
+    if (session) setHeader(event, 'x-tako-presence', session)
     return sendNoContent(event)
   } catch (error) {
     await client.query('ROLLBACK')
