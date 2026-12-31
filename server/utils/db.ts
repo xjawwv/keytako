@@ -42,6 +42,13 @@ export const schemaReady = (async () => {
       ADD COLUMN IF NOT EXISTS presence_hash bytea UNIQUE,
       ADD COLUMN IF NOT EXISTS vend_window timestamptz NOT NULL DEFAULT now(),
       ADD COLUMN IF NOT EXISTS vend_requests integer NOT NULL DEFAULT 0`)
+    await client.query(`CREATE TABLE IF NOT EXISTS tako_sightings (
+      world text NOT NULL CHECK (world ~ '^[A-Z0-9]{1,24}$'),
+      role text NOT NULL CHECK (role IN ('Moderator', 'Guardian')),
+      seen_at timestamptz NOT NULL DEFAULT now(),
+      PRIMARY KEY (world, role)
+    )`)
+    await client.query('CREATE INDEX IF NOT EXISTS tako_sightings_time ON tako_sightings (seen_at DESC)')
     await client.query('COMMIT')
   } catch (error) {
     await client.query('ROLLBACK')
