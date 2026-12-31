@@ -11,7 +11,7 @@ export default defineEventHandler(async event => {
   if (getHeader(event, 'content-type') !== 'application/json') throw createError({ statusCode: 415 })
   const body = await readBody(event)
   if (!validHash(body?.room) || !validHash(body.player) || !Array.isArray(body.outfit) ||
-      (body.title !== undefined && (!Number.isInteger(body.title) || body.title < 0 || body.title > 4)) ||
+      (body.title !== undefined && (!Number.isInteger(body.title) || body.title < 0 || body.title > 8)) ||
       body.outfit.length !== 9 || !body.outfit.every((id: number) => Number.isInteger(id) && id >= 0 && id <= 65535)) {
     throw createError({ statusCode: 400 })
   }
