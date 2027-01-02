@@ -17,6 +17,7 @@ services:
       retries: 12
   app:
     build: .
+    env_file: .env.signing
     restart: unless-stopped
     depends_on:
       db:

@@ -5,7 +5,7 @@ export default defineEventHandler(async event => {
   const unavailable = () => { throw createError({ statusCode: 503, message: 'VendFind unavailable' }) }
   await schemaReady.catch(unavailable)
   const license = await db.query(`
-    SELECT 1 FROM licenses WHERE vend_hash = $1 AND NOT disabled
+    SELECT 1 FROM licenses WHERE vend_hash = $1 AND NOT disabled AND session_until > now()
       AND hwid_hash IS NOT NULL AND (expires_at IS NULL OR expires_at > now())`, [digest(token)]).catch(unavailable)
   if (!license.rowCount) throw createError({ statusCode: 401 })
 

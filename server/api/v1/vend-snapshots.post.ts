@@ -16,7 +16,7 @@ export default defineEventHandler(async event => {
     UPDATE licenses SET
       vend_requests = CASE WHEN vend_window <= now() - interval '1 minute' THEN 1 ELSE least(vend_requests + 1, 31) END,
       vend_window = CASE WHEN vend_window <= now() - interval '1 minute' THEN now() ELSE vend_window END
-    WHERE vend_hash = $1 AND NOT disabled AND hwid_hash IS NOT NULL AND (expires_at IS NULL OR expires_at > now())
+    WHERE vend_hash = $1 AND session_until > now() AND NOT disabled AND hwid_hash IS NOT NULL AND (expires_at IS NULL OR expires_at > now())
     RETURNING id, vend_requests <= 30 AS allowed`, [digest(rawToken)])
   if (!rows.length) throw createError({ statusCode: 401 })
   if (!rows[0]!.allowed) throw createError({ statusCode: 429, message: 'Batas upload 30 per menit.' })

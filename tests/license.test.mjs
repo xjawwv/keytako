@@ -22,7 +22,7 @@ const deviceHwid = () => {
   return createHash('sha256').update(value).digest('hex')
 }
 const validate = (key, hwid = deviceHwid()) => fetch(`${url}/validate`, {
-  method: 'POST', headers: { Authorization: `Bearer ${key}`, 'X-Keytako-Hwid': hwid },
+  method: 'POST', headers: { Authorization: `Bearer ${key}`, 'X-Keytako-Hwid': hwid, 'X-Keytako-Nonce': randomBytes(32).toString('hex') },
 })
 const rejection = async (key, reason, hwid = fingerprint()) => {
   const response = await validate(key, hwid)
@@ -67,7 +67,13 @@ test('admin session, issuance, validation, suspension and renewal', async t => {
   const { id, key } = await (await request('/licenses', { label, days: 1 })).json()
   assert.ok(Number.isInteger(id))
   const change = body => request(`/licenses/${id}`, body, 'PATCH')
-  assert.equal((await validate(key)).status, 204)
+  const initial = await validate(key)
+  assert.equal(initial.status, 204)
+  const session = initial.headers.get('x-keytako-session')
+  assert.match(session, /^[a-f0-9]{64}$/)
+  assert.match(initial.headers.get('x-keytako-signature'), /^[a-f0-9]{128}$/)
+  assert.equal((await validate(session)).status, 204)
+  assert.equal((await validate(session, fingerprint('device-b'))).status, 403)
   await rejection(key, 'LICENSE_DEVICE_MISMATCH', fingerprint('device-b'))
   assert.equal((await (await list()).json()).items[0].hwid_bound, true)
   const data = await (await list()).json()
@@ -79,9 +85,11 @@ test('admin session, issuance, validation, suspension and renewal', async t => {
   checkClient('TAKO-' + '0'.repeat(32), false, /Key tidak ditemukan atau tidak valid/)
   await rejection(key, 'LICENSE_DEVICE_MISMATCH', fingerprint('device-b'))
   assert.equal((await change({ disabled: true })).status, 204)
+  assert.equal((await validate(session)).status, 403)
   await rejection(key, 'LICENSE_DISABLED')
   checkClient(key, false, /Key dinonaktifkan oleh administrator/)
   assert.equal((await change({ disabled: false })).status, 204)
+  assert.equal((await validate(session)).status, 403)
   assert.equal((await validate(key)).status, 204)
   sql(`UPDATE licenses SET expires_at = now() WHERE id = ${id} AND label = '${label}'`)
   await rejection(key, 'LICENSE_EXPIRED')
@@ -100,7 +108,7 @@ test('admin session, issuance, validation, suspension and renewal', async t => {
   t.after(() => sql(`DELETE FROM vend_snapshots WHERE world = '${world}'`))
   const generate = () => `VF-${randomBytes(32).toString('hex')}`
   const register = token => fetch(`${url}/validate`, {
-    method: 'POST', headers: { Authorization: `Bearer ${key}`, 'X-Keytako-Hwid': deviceHwid(), 'X-VendFind-Key': token },
+    method: 'POST', headers: { Authorization: `Bearer ${key}`, 'X-Keytako-Hwid': deviceHwid(), 'X-VendFind-Key': token, 'X-Keytako-Nonce': randomBytes(32).toString('hex') },
   })
   const upload = (token, vends = []) => fetch(`${url}/v1/vend-snapshots`, {
     method: 'POST', headers: { 'Content-Type': 'application/json', 'X-API-Key': token },
@@ -108,7 +116,9 @@ test('admin session, issuance, validation, suspension and renewal', async t => {
   })
   const first = generate(), second = generate()
   assert.equal((await upload(first)).status, 401)
-  assert.equal((await register(first)).status, 204)
+  const registered = await register(first)
+  assert.equal(registered.status, 204)
+  const firstSession = registered.headers.get('x-keytako-session')
   const vends = [-3, -2, 0, -8].map((price, x) => ({ x, y: 2, item_id: x === 3 ? 341 : 340, price }))
   vends[0].item_name = label
   assert.equal((await upload(first, [{ ...vends[0], item_name: 'a'.repeat(129) }])).status, 400)
@@ -146,6 +156,7 @@ test('admin session, issuance, validation, suspension and renewal', async t => {
   assert.deepEqual((await result.json()).results.filter(row => row.world === world),
     [{ world, item_id: 340, price: -3, observed_at: received_at }])
   assert.equal((await register(second)).status, 204)
+  assert.equal((await validate(firstSession)).status, 403)
   assert.equal((await upload(first)).status, 401)
   assert.equal((await upload(second)).status, 200)
   assert.equal((await search('item_id=340')).status, 401)

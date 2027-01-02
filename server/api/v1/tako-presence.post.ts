@@ -17,7 +17,7 @@ export default defineEventHandler(async event => {
   }
   await schemaReady
   const { rows } = await db.query<{ id: number }>(`SELECT id FROM licenses WHERE presence_hash = $1
-    AND NOT disabled AND hwid_hash IS NOT NULL AND (expires_at IS NULL OR expires_at > now())`, [digest(key)])
+    AND session_until > now() AND NOT disabled AND hwid_hash IS NOT NULL AND (expires_at IS NULL OR expires_at > now())`, [digest(key)])
   const license = rows[0]?.id
   if (license == null) throw createError({ statusCode: 401 })
   const now = Date.now()

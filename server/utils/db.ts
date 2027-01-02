@@ -40,6 +40,7 @@ export const schemaReady = (async () => {
     await client.query(`ALTER TABLE licenses
       ADD COLUMN IF NOT EXISTS vend_hash bytea UNIQUE,
       ADD COLUMN IF NOT EXISTS presence_hash bytea UNIQUE,
+      ADD COLUMN IF NOT EXISTS session_until timestamptz,
       ADD COLUMN IF NOT EXISTS vend_window timestamptz NOT NULL DEFAULT now(),
       ADD COLUMN IF NOT EXISTS vend_requests integer NOT NULL DEFAULT 0`)
     await client.query(`CREATE TABLE IF NOT EXISTS tako_sightings (
